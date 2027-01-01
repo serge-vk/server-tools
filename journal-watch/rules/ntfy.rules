@@ -1,0 +1,9 @@
+# journal-watch rules: an ntfy server.
+# ntfy logs refused logins only at debug level. To let just these lines through, set
+# in its server.yml:
+#   log-level-overrides:
+#     - "error_code=40101 -> debug"    (wrong password or token)
+#     - "error_code=42909 -> debug"    (too many failed logins from one address)
+# Format: see base.rules.
+ntfy-login-failures  ^ntfy(\.service)?$  -  5  default  ntfy error 40101
+ntfy-login-blocked   ^ntfy(\.service)?$  -  1  high     ntfy error 42909

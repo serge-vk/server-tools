@@ -1,0 +1,56 @@
+#!/bin/sh
+# Send a message to ntfy.
+#   server-notify <priority> <title> <message>   priority: min, low, default, high, urgent
+#   server-notify --strict <priority> <title> <message>   the same, with an exit code
+#   server-notify --test                         send a test message, with the same exit codes
+# Settings: /etc/server-notify.env, or the file named in SERVER_NOTIFY_CONF (see
+# server-notify.env.example). Without them, or while NTFY_URL is empty, this only
+# prints the message. A failed send is reported on stderr but still exits 0, so a job
+# never fails because its alert could not be sent.
+# Exit codes with --strict, for programs that must know whether the alert got out:
+#   0 the ntfy server accepted it   1 sending failed   2 wrong arguments
+#   3 not set up here: settings missing, unreadable or broken, or NTFY_URL empty
+# Plain sh and curl only, so it also runs on a router or NAS without systemd.
+conf=${SERVER_NOTIFY_CONF:-/etc/server-notify.env}
+strict=0
+if [ "${1:-}" = --test ] && [ $# = 1 ]; then
+  strict=1
+  set -- default "$(hostname): server-notify test" "Settings in $conf work."
+elif [ "${1:-}" = --strict ]; then
+  strict=1
+  shift
+fi
+if [ $# != 3 ]; then
+  echo "Usage: server-notify [--strict] <priority> <title> <message>  or  server-notify --test" >&2
+  exit 2
+fi
+
+# fail <exit code with --strict> <exit code without> <reason>
+fail() {
+  echo "server-notify: $3" >&2
+  [ "$strict" = 1 ] && exit "$1"
+  exit "$2"
+}
+
+NTFY_URL='' NTFY_TOKEN=''
+if [ -e "$conf" ]; then
+  [ -r "$conf" ] || fail 3 1 "cannot read $conf: run it with sudo"
+  # Try the file in a subshell first: a syntax error in it would end this script
+  # shellcheck source=/dev/null
+  (. "$conf"; :) >/dev/null 2>&1 || fail 3 1 "$conf has a syntax error"
+  # shellcheck source=/dev/null
+  . "$conf"
+fi
+echo "server-notify: [$1] $2: $3"
+[ -n "$NTFY_URL" ] || fail 3 0 "NTFY_URL is empty in $conf; not sent"
+# The token goes in on stdin (-K -), so it does not show in the process list.
+# --data-raw: a message that starts with @ is text, not a file to send.
+# Only a 2xx answer counts: curl also exits 0 on a redirect, which delivers nothing.
+code=$(printf '%s\n' "${NTFY_TOKEN:+header = \"Authorization: Bearer $NTFY_TOKEN\"}" \
+  | curl -K - -fsS --max-time 20 -H "Priority: $1" -H "Title: $2" \
+      --data-raw "$3" -o /dev/null -w '%{http_code}' "$NTFY_URL") \
+  || fail 1 0 "sending to $NTFY_URL failed"
+case $code in
+  2??) exit 0 ;;
+  *) fail 1 0 "sending to $NTFY_URL failed: HTTP $code" ;;
+esac

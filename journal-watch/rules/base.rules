@@ -1,0 +1,44 @@
+# journal-watch rules: things worth knowing about on any Linux server.
+# One rule per line, six fields separated by spaces or tabs:
+#
+#   name     a short label: letters, digits, - and _ (used in the title and state files)
+#   source   regular expression matched against the program name (SYSLOG_IDENTIFIER,
+#            e.g. sshd, kernel, caddy) or the systemd unit (e.g. ntfy.service); * = any
+#   maxpri   only entries at this journal level or more severe: 0 emerg, 1 alert,
+#            2 crit, 3 err, 4 warning, 5 notice, 6 info, 7 debug; - = any level
+#   count    send only when at least this many entries matched in one run (5 minutes)
+#   ntfy     priority of the message: min, low, default, high, urgent
+#   regex    the rest of the line: an extended regular expression (case-sensitive)
+#            matched against the message text; - = any message
+#
+# Try a change against the last day without sending anything:
+#   sudo journal-watch --dry-run --since -1d
+# A local tweak goes in its own file (e.g. rules.d/local.rules), so updates of
+# these files don't overwrite it. To switch a shipped rule off, put # in front of it.
+
+# --- Logins ---
+# Key-only SSH: a burst of failed or refused logins is a scanner or a broken client.
+ssh-failures       ^sshd(-session)?$  -  10  default  (Invalid user|Failed (password|publickey)|authenticating user .* \[preauth\]|maximum authentication attempts)
+# Every successful SSH login. Off by default: noisy while you work on the server.
+#ssh-login         ^sshd(-session)?$  -  1   low      ^Accepted
+sudo-failures      ^sudo$             -  1   high     (incorrect password attempt|authentication failure|NOT in sudoers)
+
+# --- Memory, disks, kernel ---
+oom-kill           ^kernel$           -  1   high     (Out of memory: Killed process|oom-kill:|Memory cgroup out of memory)
+oomd-kill          ^systemd-oomd$     -  1   high     Killed
+disk-errors        ^kernel$           -  1   high     (I/O error|EXT4-fs error|BTRFS (error|critical)|XFS .*(error|corruption)|nvme nvme[0-9]+: .*(timeout|reset)|ata[0-9.]+: (failed|exception)|Medium Error)
+filesystem-ro      ^kernel$           -  1   urgent   (Remounting filesystem read-only|remount-ro)
+# ZFS pools (e.g. a NAS) report through the ZFS event daemon:
+#zfs-events        ^zed$              4  1   high     -
+# Anything that logs at "crit" or worse
+critical           *                  2  1   high     -
+
+# --- Ubuntu updates ---
+# Automatic updates that fail. Needs Unattended-Upgrade::SyslogEnable "true"
+# in /etc/apt/apt.conf.d; without it the errors never reach the journal.
+ubuntu-update-failed ^unattended-upgrade$ 3 1 high    -
+
+# --- Firewall rate limits ---
+# For nftables rules that log with this prefix, best limited to once a minute:
+#   limit rate 1/minute log prefix "nft-ratelimit "
+nft-ratelimit      ^kernel$           -  3   default  nft-ratelimit

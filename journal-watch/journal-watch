@@ -1,0 +1,127 @@
+#!/bin/sh
+# journal-watch: read the systemd journal entries that are new since the last run,
+# match them against rules, and send one ntfy message per rule that fires.
+# Runs from journal-watch.timer (every 5 minutes). Standalone: needs only systemd,
+# awk and curl, so it works on any systemd-based Linux server.
+#
+#   journal-watch                  normal run (what the timer does)
+#   journal-watch --dry-run [-S T] print what would be sent, change nothing;
+#                                  -S/--since replays older entries, e.g. -S -1d or -S today
+#   journal-watch --test           send a test message to check the ntfy settings
+#
+# Settings: /etc/journal-watch/journal-watch.conf. Rules: /etc/journal-watch/rules.d/*.rules
+# (format in rules/base.rules). State: /var/lib/journal-watch.
+set -u
+CONF_DIR=${JOURNAL_WATCH_CONF_DIR:-/etc/journal-watch}
+STATE_DIR=${JOURNAL_WATCH_STATE_DIR:-/var/lib/journal-watch}
+AWK_PROG=${JOURNAL_WATCH_AWK:-/usr/local/lib/journal-watch/match.awk}
+
+# Defaults; the conf file may change any of them
+NTFY_URL=
+NTFY_TOKEN=
+HOST_LABEL=$(hostname)
+COOLDOWN=3600        # seconds before the same rule may send again
+FIRST_RUN_SINCE=-10min
+SAMPLES=5            # log lines quoted per message
+[ -r "$CONF_DIR/journal-watch.conf" ] && . "$CONF_DIR/journal-watch.conf"
+
+dry_run=0 since=
+while [ $# -gt 0 ]; do
+  case $1 in
+    --dry-run|-n) dry_run=1 ;;
+    --since|-S) since=${2:?--since needs a time, e.g. -1h}; shift ;;
+    --test) mode_test=1 ;;
+    -h|--help) sed -n '2,14p' "$0"; exit 0 ;;
+    *) echo "journal-watch: unknown option $1" >&2; exit 2 ;;
+  esac
+  shift
+done
+
+# send <ntfy priority> <title> <body>
+send() {
+  if [ "$dry_run" = 1 ] || [ -z "$NTFY_URL" ]; then
+    [ -z "$NTFY_URL" ] && [ "$dry_run" = 0 ] && echo "journal-watch: NTFY_URL is empty; not sent" >&2
+    printf '[%s] %s\n%s\n\n' "$1" "$2" "$3"
+    return 0
+  fi
+  # The token goes in on stdin (-K -), so it does not show in the process list.
+  # --data-raw: a message that starts with @ is text, not a file to send.
+  printf '%s\n' "${NTFY_TOKEN:+header = \"Authorization: Bearer $NTFY_TOKEN\"}" \
+    | curl -K - -fsS --max-time 20 -H "Priority: $1" -H "Title: $2" -H "Tags: mag" \
+        --data-raw "$3" "$NTFY_URL" >/dev/null && echo "sent: $2" \
+    || { echo "journal-watch: sending to $NTFY_URL failed" >&2; return 1; }
+}
+
+if [ "${mode_test:-0}" = 1 ]; then
+  send default "$HOST_LABEL: journal-watch test" "Settings in $CONF_DIR work."
+  exit $?
+fi
+
+set -- "$CONF_DIR"/rules.d/*.rules
+[ -e "$1" ] || { echo "journal-watch: no rules in $CONF_DIR/rules.d" >&2; exit 1; }
+
+mkdir -p "$STATE_DIR"
+tmp=$(mktemp -d) || exit 1
+trap 'rm -rf "$tmp"' EXIT
+
+# Which entries to read. journalctl takes either a start time or a cursor file,
+# never both. A normal run continues after the saved cursor; a dry run works on a
+# copy of it, so it never moves the real one; --since reads from that time.
+cursor="$STATE_DIR/cursor"
+if [ "$dry_run" = 1 ] && [ -s "$cursor" ]; then
+  cp "$cursor" "$tmp/cursor"
+  cursor="$tmp/cursor"
+fi
+if [ -n "$since" ]; then
+  range="--since=$since"
+elif [ -s "$cursor" ]; then
+  range="--cursor-file=$cursor"
+else
+  # No cursor yet (first run): read the last few minutes, and save the position of
+  # the newest entry now, so the next run continues from there.
+  range="--since=$FIRST_RUN_SINCE"
+  if [ "$dry_run" = 0 ]; then
+    journalctl --quiet --no-pager --lines=1 --output=export 2>/dev/null \
+      | sed -n 's/^__CURSOR=//p' >"$cursor"
+  fi
+fi
+
+# Only the fields the rules look at, one JSON object per line: little to parse.
+read_journal() {
+  journalctl --quiet --no-pager --output=json "$range" \
+    --output-fields=MESSAGE,PRIORITY,SYSLOG_IDENTIFIER,_SYSTEMD_UNIT,_SYSTEMD_USER_UNIT,_COMM \
+    2>"$tmp/err"
+}
+read_journal | awk -v hits="$tmp" -v samples="$SAMPLES" -f "$AWK_PROG" "$@" /dev/stdin \
+  || { send high "$HOST_LABEL: journal-watch failed" "awk could not read the rules or the journal"; exit 1; }
+if [ -s "$tmp/err" ]; then
+  cat "$tmp/err" >&2
+  if [ "$dry_run" = 0 ] && grep -qi 'cursor' "$tmp/err"; then
+    # The saved position no longer exists (journal rotated or vacuumed): start afresh next run.
+    rm -f "$STATE_DIR/cursor"
+  fi
+  [ "$dry_run" = 0 ] && send low "$HOST_LABEL: journal-watch: journalctl complained" "$(head -c 500 "$tmp/err")"
+fi
+
+# One message per rule that fired, unless it already sent within COOLDOWN seconds.
+now=$(date +%s)
+for hit in "$tmp"/hit.*; do
+  [ -e "$hit" ] || break
+  rule=${hit##*/hit.}
+  IFS=' ' read -r count prio <"$hit"
+  last=0 held=0
+  [ -r "$STATE_DIR/last.$rule" ] && read -r last held <"$STATE_DIR/last.$rule"
+  if [ "$dry_run" = 0 ] && [ $(( now - ${last:-0} )) -lt "$COOLDOWN" ]; then
+    echo "$last $(( ${held:-0} + count ))" >"$STATE_DIR/last.$rule"
+    echo "held back (cooldown): $rule x$count"
+    continue
+  fi
+  title="$HOST_LABEL: $rule ($count)"
+  body=$(tail -n +2 "$hit")
+  [ "${held:-0}" -gt 0 ] && body="$body
+(+$held more since the last message about this)"
+  if send "$prio" "$title" "$body" && [ "$dry_run" = 0 ]; then
+    echo "$now 0" >"$STATE_DIR/last.$rule"
+  fi
+done
+exit 0

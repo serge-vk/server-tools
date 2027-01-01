@@ -1,0 +1,9 @@
+# Sends an ntfy alert when a service fails. Services opt in with, in [Unit]:
+#   OnFailure=server-alert@%n.service
+# Installed both as a system unit and as a user unit.
+[Unit]
+Description=Alert that %i failed
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/server-notify high "%i failed on %H" "Check: systemctl status %i (add --user for a user's service)"
