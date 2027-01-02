@@ -1,0 +1,24 @@
+# Runs journal-watch once; started by journal-watch.timer. Logs: journalctl -u journal-watch
+[Unit]
+Description=Match new journal entries against rules and send hits to ntfy
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/journal-watch
+# Lowest priority: it never competes with real work
+Nice=19
+IOSchedulingClass=idle
+# Root only for reading the whole journal (and a token file readable by root);
+# everything else is read-only to it.
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=true
+StateDirectory=journal-watch
+NoNewPrivileges=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+MemoryMax=128M

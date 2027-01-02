@@ -1,0 +1,25 @@
+# /etc/journal-watch/journal-watch.conf (root only, mode 600: it holds a token).
+# Change it with:  sudo nano /etc/journal-watch/journal-watch.conf
+# Check with:      sudo journal-watch --test
+# Shell syntax: NAME=value, no spaces around =.
+
+# Where messages go: an ntfy topic, and a token that may write to it (tk_...).
+# One token per server, so one can be revoked alone. Leave NTFY_URL empty to
+# only log what would be sent (journalctl -u journal-watch).
+# e.g. NTFY_URL=https://ntfy.example.com/alerts
+NTFY_URL=
+NTFY_TOKEN=
+
+# Or use the settings of server-notify (install.sh writes this line when that is
+# installed; it replaces the two settings above):
+#. /etc/server-notify.env
+
+# Name shown at the start of each message title
+#HOST_LABEL=$(hostname)
+
+# Seconds before the same rule may send again; hits in between are counted and
+# mentioned in the next message about that rule.
+#COOLDOWN=3600
+
+# Log lines quoted in each message
+#SAMPLES=5

@@ -1,0 +1,9 @@
+# journal-watch rules: the Caddy web server. Caddy logs proxy failures (an app is down,
+# 502) and certificate problems at level error.
+# The journal level is not reliable for Caddy: the lines it writes while starting,
+# before the Caddyfile's log settings apply, are JSON on stderr and all land as
+# errors. So these rules match Caddy's own level word instead: ERROR in the normal
+# console lines, "level":"error" in the JSON ones.
+# Format: see base.rules.
+caddy-errors       ^caddy$            -  5   default  (^|[[:space:]])(ERROR|PANIC|FATAL)[[:space:]]|"level":"(error|panic|fatal)"
+caddy-certs        ^caddy$            -  1   high     could not get certificate

@@ -1,0 +1,5 @@
+# journal-watch rules: failed systemd services.
+# For servers where services don't report their own failures. Not needed where
+# every service of interest has OnFailure=server-alert@%n.service (notify/).
+# Format: see base.rules.
+unit-failed        ^systemd$          -  1   high     (Failed with result|Failed to start)

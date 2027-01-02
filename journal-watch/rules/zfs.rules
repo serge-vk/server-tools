@@ -1,0 +1,16 @@
+# journal-watch rules: ZFS pools. Needs ZFS's event daemon running (zed, package
+# zfs-zed on Ubuntu and Debian), with its all-syslog.sh script on, as it is by default.
+# zed logs every event at level notice, routine ones such as a finished scrub too, so
+# these rules match the kind of event (class=...) and not the level. Disk errors that
+# the kernel sees are also reported by disk-errors in base.rules.
+# Not seen here: a pool that is filling up or stays degraded, scrubs that never run,
+# slow or hanging disks (classes delay and deadman).
+# Format: see base.rules.
+
+# Damaged data found (by a read or a scrub), or a disk that fails to read or write
+zfs-errors     ^zed$     -  1  high    ^eid=[0-9]+ class=(checksum|io|data|probe_failure)( |$)
+# A disk dropped out or is failing, or the pool runs without its full redundancy.
+# A disk you take offline yourself (OFFLINE) is not reported.
+zfs-disk       ^zed$     -  1  high    ^eid=[0-9]+ class=(removed|vdev\.(unknown|open_failed|corrupt_data|no_replicas|bad_guid_sum|too_small|bad_label)|statechange .*vdev_state=(DEGRADED|FAULTED|REMOVED|UNAVAIL))( |$)
+# The pool stopped: reads and writes hang or fail until someone acts
+zfs-suspended  ^(zed|kernel)$  -  1  urgent  (^eid=[0-9]+ class=io_failure( |$)|[Pp]ool '.*(has been suspended|suspending pool))
