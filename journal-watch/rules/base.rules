@@ -28,8 +28,7 @@ oom-kill           ^kernel$           -  1   high     (Out of memory: Killed pro
 oomd-kill          ^systemd-oomd$     -  1   high     Killed
 disk-errors        ^kernel$           -  1   high     (I/O error|EXT4-fs error|BTRFS (error|critical)|XFS .*(error|corruption)|nvme nvme[0-9]+: .*(timeout|reset)|ata[0-9.]+: (failed|exception)|Medium Error)
 filesystem-ro      ^kernel$           -  1   urgent   (Remounting filesystem read-only|remount-ro)
-# ZFS pools (e.g. a NAS) report through the ZFS event daemon:
-#zfs-events        ^zed$              4  1   high     -
+# ZFS pools have their own rule set: zfs.rules
 # Anything that logs at "crit" or worse
 critical           *                  2  1   high     -
 

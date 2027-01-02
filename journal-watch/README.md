@@ -15,7 +15,7 @@ systemd-based Linux server.
 | --- | --- |
 | `journal-watch` | the program (`/usr/local/bin`) |
 | `match.awk` | the matcher (`/usr/local/lib/journal-watch`) |
-| `rules/*.rules` | rule sets: `base` (any server), `units` (failed services), `caddy`, `ntfy` |
+| `rules/*.rules` | rule sets: `base` (any server), `units` (failed services), `zfs`, `caddy`, `ntfy` |
 | `journal-watch.conf.example` | settings: ntfy address and token, cooldown |
 | `journal-watch.service`, `.timer` | runs it every 5 minutes, at the lowest CPU and disk priority |
 | `install.sh` | installs or updates all of the above |
@@ -34,6 +34,11 @@ $ sudo journal-watch --test                          # a message on your phone
 
 `units` reports failed services. Leave it out where services already report their own
 failures with `OnFailure=server-alert@%n.service`.
+
+`zfs` is for servers with ZFS pools: `sudo ./install.sh base units zfs`. It reports
+checksum, I/O and data errors, disks that are degraded, faulted or gone, and suspended
+pools. It reads what ZFS's event daemon logs, so `zed` must be running (package
+`zfs-zed` on Ubuntu and Debian); the installer warns if it is not.
 
 An existing `journal-watch.conf` and your own rule files are never changed.
 

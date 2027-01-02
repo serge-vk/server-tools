@@ -127,8 +127,9 @@ class JournalWatch(Base):
     def setUp(self):
         super().setUp()
         self.path("etc/journal-watch.conf", self.settings + "HOST_LABEL=box\n")
-        with open(os.path.join(ROOT, "journal-watch/rules/base.rules"), encoding="utf-8") as f:
-            self.path("etc/rules.d/base.rules", f.read())
+        for name in ("base", "zfs"):
+            with open(f"{ROOT}/journal-watch/rules/{name}.rules", encoding="utf-8") as f:
+                self.path(f"etc/rules.d/{name}.rules", f.read())
         self.path("bin/journalctl", f'#!/bin/sh\ncat "{self.dir}/journal"\n', 0o755)
 
     def watch(self, entries, *args):
@@ -158,6 +159,36 @@ class JournalWatch(Base):
         self.assertEqual(self.web.got, [])
         self.watch([self.SSH] * 10)
         self.assertIn("... and 5 more", self.web.got[0][1])
+
+    def test_zfs_rules(self):
+        cases = {
+            "class=checksum pool='tank' vdev=sda1 algorithm=fletcher4 size=4096": "zfs-errors",
+            "class=io pool='tank' vdev=sda1 size=4096 err=5": "zfs-errors",
+            "class=data pool='tank' priority=0 err=52": "zfs-errors",
+            "class=statechange pool='tank' vdev=sda1 vdev_state=FAULTED": "zfs-disk",
+            "class=statechange pool='tank' vdev=sda1 vdev_state=DEGRADED": "zfs-disk",
+            "class=statechange pool='tank' vdev=sda1 vdev_state=UNAVAIL": "zfs-disk",
+            "class=removed pool='tank' vdev=sda1 vdev_state=REMOVED": "zfs-disk",
+            "class=vdev.open_failed pool='tank' vdev=sda1": "zfs-disk",
+            "class=io_failure pool='tank'": "zfs-suspended",
+            # Routine events
+            "class=statechange pool='tank' vdev=sda1 vdev_state=ONLINE": None,
+            "class=statechange pool='tank' vdev=sda1 vdev_state=OFFLINE": None,
+            "class=scrub_start pool='tank'": None,
+            "class=scrub_finish pool='tank'": None,
+            "class=trim_finish pool='tank' vdev=sda1": None,
+            "class=config_sync pool='data'": None,
+            "class=pool_import pool='checksum'": None,
+        }
+        entries = [({"SYSLOG_IDENTIFIER": "zed", "PRIORITY": "5", "MESSAGE": "eid=7 " + m}, rule)
+                   for m, rule in cases.items()]
+        entries.append(({"SYSLOG_IDENTIFIER": "kernel", "PRIORITY": "4", "MESSAGE":
+                         "WARNING: Pool 'tank' has encountered an uncorrectable I/O failure "
+                         "and has been suspended."}, "zfs-suspended"))
+        for entry, rule in entries:
+            out = self.watch([entry], "--dry-run").stdout
+            fired = [line.split()[2] for line in out.splitlines() if line.startswith("[")]
+            self.assertEqual(fired, [rule] if rule else [], entry["MESSAGE"])
 
     def test_dry_run_sends_nothing(self):
         self.assertIn("oom-kill", self.watch([self.OOM], "--dry-run").stdout)

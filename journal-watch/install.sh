@@ -2,7 +2,7 @@
 # Install or update journal-watch on this server. Standalone: needs only this
 # folder, systemd, awk and curl; works on any systemd-based Linux.
 #   sudo ./install.sh [rule set ...]
-# Rule sets are files in rules/ without .rules: base (default), units, caddy, ntfy.
+# Rule sets are files in rules/ without .rules: base (default), units, zfs, caddy, ntfy.
 #   e.g. sudo ./install.sh base units
 # Re-running updates the program and the chosen rule files; the settings file and
 # your own rule files (e.g. rules.d/local.rules) are left alone.
@@ -43,4 +43,19 @@ fi
 install -m 644 journal-watch.service journal-watch.timer /etc/systemd/system/
 systemctl daemon-reload
 systemctl enable --now journal-watch.timer
+
+# The zfs rules read what ZFS's event daemon logs; without it they stay silent
+for set in "$@"; do
+  [ "$set" = zfs ] || continue
+  if ! command -v zed >/dev/null; then
+    echo "WARNING: the zfs rules need ZFS's event daemon, and zed is not installed."
+    echo "         Ubuntu, Debian: sudo apt install zfs-zed"
+  elif ! systemctl is-active --quiet zfs-zed.service; then
+    echo "WARNING: the zfs rules need ZFS's event daemon, and zfs-zed.service is not running."
+    echo "         Look: systemctl status zfs-zed"
+  elif [ ! -e /etc/zfs/zed.d/all-syslog.sh ]; then
+    echo "WARNING: zed does not log its events, so the zfs rules stay silent:"
+    echo "         /etc/zfs/zed.d/all-syslog.sh is missing."
+  fi
+done
 echo "Installed. Check: sudo journal-watch --test ; sudo journal-watch --dry-run --since -1d"
